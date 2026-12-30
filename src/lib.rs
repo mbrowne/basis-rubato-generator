@@ -1,0 +1,11 @@
+//! Tempo-only inference for the bundled basismixer model.
+//!
+//! The crate intentionally excludes dynamics rendering: it consumes score
+//! features and predicts `beat_period_standardized`, which downstream modules
+//! turn into a tempo curve and note timings.
+
+pub mod config;
+pub mod error;
+
+pub use config::{ModelArgs, ModelConfig, TEMPO_OUTPUT};
+pub use error::{Error, Result};
