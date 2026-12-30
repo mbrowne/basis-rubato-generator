@@ -1,0 +1,33 @@
+# Rust build output
+/target/
+*.rs.bk
+*.pdb
+
+# Generated audio/score artifacts
+*.mid
+*.midi
+*.mxl
+/out/
+/tmp/
+
+# Python development tooling (oracle/export scripts)
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Agent/local metadata
+.agentastic/
+.context/
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Editor
+.idea/
+.vscode/
+*.swp
+*~
