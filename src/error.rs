@@ -22,6 +22,9 @@ pub enum Error {
 
     #[error("invalid model weights: {0}")]
     InvalidWeights(String),
+
+    #[error("invalid model input: {0}")]
+    InvalidInput(String),
 }
 
 /// Convenient result alias for this crate.

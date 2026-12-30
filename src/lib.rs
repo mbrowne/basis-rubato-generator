@@ -6,6 +6,8 @@
 
 pub mod config;
 pub mod error;
+pub mod model;
 
 pub use config::{ModelArgs, ModelConfig, TEMPO_OUTPUT};
 pub use error::{Error, Result};
+pub use model::TempoModel;
