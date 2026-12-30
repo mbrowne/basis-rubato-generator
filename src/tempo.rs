@@ -46,6 +46,34 @@ pub struct TempoPerformance {
     pub notes: Vec<NoteTiming>,
 }
 
+impl TempoPerformance {
+    /// Elapsed model seconds at a score beat position.
+    ///
+    /// The tempo curve is integrated with the same IOI model as
+    /// [`decode_tempo`]: each interval uses the beat period of its left onset,
+    /// and the first/last period is extended beyond the ends of the curve.
+    pub fn seconds_at_beat(&self, beat: f64) -> f64 {
+        let onsets = &self.tempo.onsets;
+        let periods = &self.tempo.beat_periods;
+        if onsets.is_empty() {
+            return 0.0;
+        }
+        if beat <= onsets[0] {
+            return (beat - onsets[0]) * periods[0];
+        }
+
+        let mut elapsed = 0.0;
+        for index in 0..onsets.len().saturating_sub(1) {
+            if beat < onsets[index + 1] {
+                return elapsed + (beat - onsets[index]) * periods[index];
+            }
+            elapsed += (onsets[index + 1] - onsets[index]) * periods[index];
+        }
+        let last = onsets.len() - 1;
+        elapsed + (beat - onsets[last]) * periods[last]
+    }
+}
+
 /// Stable onset grouping, matching `get_unique_onset_idxs`.
 ///
 /// Onsets are stably sorted, then split whenever the gap between consecutive
