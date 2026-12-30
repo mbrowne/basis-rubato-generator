@@ -25,6 +25,9 @@ pub enum Error {
 
     #[error("invalid model input: {0}")]
     InvalidInput(String),
+
+    #[error("failed to parse score: {0}")]
+    ScoreParse(String),
 }
 
 /// Convenient result alias for this crate.
