@@ -6,15 +6,17 @@
 
 pub mod config;
 pub mod error;
+pub mod features;
 pub mod model;
 pub mod score;
 pub mod tempo;
 
 pub use config::{ModelArgs, ModelConfig, TEMPO_OUTPUT};
 pub use error::{Error, Result};
+pub use features::compute_basis;
 pub use model::TempoModel;
 pub use score::{Note, Score, TimeSignature};
 pub use tempo::{
-    decode_tempo, group_onsets, rescale_beat_period, tempo_curve, NoteTiming, OnsetGroup,
-    TempoCurve, TempoPerformance, DEFAULT_BEAT_PERIOD_MEAN, DEFAULT_BEAT_PERIOD_STD,
+    aggregate_onsetwise, decode_tempo, group_onsets, rescale_beat_period, tempo_curve, NoteTiming,
+    OnsetGroup, TempoCurve, TempoPerformance, DEFAULT_BEAT_PERIOD_MEAN, DEFAULT_BEAT_PERIOD_STD,
 };
