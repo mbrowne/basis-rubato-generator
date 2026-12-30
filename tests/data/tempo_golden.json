@@ -1,0 +1,153 @@
+{
+  "score": "tests/fixtures/string-quartet.musicxml",
+  "input_names": [
+    "articulation_basis.accent",
+    "articulation_basis.staccato",
+    "duration_basis.duration",
+    "fermata_basis.fermata",
+    "grace_basis.grace_note",
+    "grace_basis.grace_pos",
+    "grace_basis.n_grace",
+    "loudness_direction_basis.f",
+    "loudness_direction_basis.ff",
+    "loudness_direction_basis.loudness_decr",
+    "loudness_direction_basis.loudness_incr",
+    "loudness_direction_basis.mf",
+    "loudness_direction_basis.p",
+    "loudness_direction_basis.pp",
+    "loudness_direction_basis.sf",
+    "metrical_basis.metrical_2_4_0",
+    "metrical_basis.metrical_2_4_1",
+    "metrical_basis.metrical_2_4_weak",
+    "metrical_basis.metrical_3_4_0",
+    "metrical_basis.metrical_3_4_1",
+    "metrical_basis.metrical_3_4_2",
+    "metrical_basis.metrical_3_4_weak",
+    "metrical_basis.metrical_6_8_0",
+    "metrical_basis.metrical_6_8_1",
+    "metrical_basis.metrical_6_8_2",
+    "metrical_basis.metrical_6_8_3",
+    "metrical_basis.metrical_6_8_4",
+    "metrical_basis.metrical_6_8_5",
+    "metrical_basis.metrical_6_8_weak",
+    "polynomial_pitch_basis.pitch",
+    "polynomial_pitch_basis.pitch^2",
+    "polynomial_pitch_basis.pitch^3",
+    "slur_basis.slur_decr",
+    "slur_basis.slur_incr",
+    "tempo_direction_basis.andante",
+    "tempo_direction_basis.andantino",
+    "tempo_direction_basis.lento",
+    "tempo_direction_basis.tempo_decr"
+  ],
+  "beat_period_mean": 0.5555555555555556,
+  "beat_period_std": 0.1,
+  "notes": [
+    {
+      "pitch": 48,
+      "onset": 0.0,
+      "duration": 4.0
+    },
+    {
+      "pitch": 60,
+      "onset": 0.0,
+      "duration": 4.0
+    },
+    {
+      "pitch": 67,
+      "onset": 0.0,
+      "duration": 4.0
+    },
+    {
+      "pitch": 69,
+      "onset": 0.0,
+      "duration": 4.0
+    },
+    {
+      "pitch": 43,
+      "onset": 8.0,
+      "duration": 4.0
+    },
+    {
+      "pitch": 62,
+      "onset": 8.0,
+      "duration": 4.0
+    },
+    {
+      "pitch": 64,
+      "onset": 8.0,
+      "duration": 4.0
+    },
+    {
+      "pitch": 71,
+      "onset": 8.0,
+      "duration": 2.0
+    },
+    {
+      "pitch": 72,
+      "onset": 10.0,
+      "duration": 2.0
+    }
+  ],
+  "onset_predictions": [
+    -0.4933849275112152,
+    -0.4533809423446655,
+    -0.3152809739112854
+  ],
+  "expected_notes": [
+    {
+      "pitch": 48,
+      "onset": 0.0,
+      "duration": 2.0248682498931885,
+      "velocity": 59
+    },
+    {
+      "pitch": 60,
+      "onset": 0.0,
+      "duration": 2.0248682498931885,
+      "velocity": 59
+    },
+    {
+      "pitch": 67,
+      "onset": 0.0,
+      "duration": 2.0248682498931885,
+      "velocity": 59
+    },
+    {
+      "pitch": 69,
+      "onset": 0.0,
+      "duration": 2.0248682498931885,
+      "velocity": 59
+    },
+    {
+      "pitch": 43,
+      "onset": 4.049736499786377,
+      "duration": 2.040869951248169,
+      "velocity": 54
+    },
+    {
+      "pitch": 62,
+      "onset": 4.049736499786377,
+      "duration": 2.040869951248169,
+      "velocity": 54
+    },
+    {
+      "pitch": 64,
+      "onset": 4.049736499786377,
+      "duration": 2.040869951248169,
+      "velocity": 54
+    },
+    {
+      "pitch": 71,
+      "onset": 4.049736499786377,
+      "duration": 1.0204349756240845,
+      "velocity": 54
+    },
+    {
+      "pitch": 72,
+      "onset": 5.070171356201172,
+      "duration": 1.0480549335479736,
+      "velocity": 55
+    }
+  ]
+}

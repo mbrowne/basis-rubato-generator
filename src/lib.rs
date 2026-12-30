@@ -7,7 +7,12 @@
 pub mod config;
 pub mod error;
 pub mod model;
+pub mod tempo;
 
 pub use config::{ModelArgs, ModelConfig, TEMPO_OUTPUT};
 pub use error::{Error, Result};
 pub use model::TempoModel;
+pub use tempo::{
+    decode_tempo, group_onsets, rescale_beat_period, tempo_curve, NoteTiming, OnsetGroup,
+    TempoCurve, TempoPerformance, DEFAULT_BEAT_PERIOD_MEAN, DEFAULT_BEAT_PERIOD_STD,
+};
