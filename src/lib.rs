@@ -1,12 +1,42 @@
-//! Tempo-only inference for the bundled basismixer model.
+//! Tempo-only inference and MIDI rendering for the bundled basismixer model.
 //!
 //! The crate intentionally excludes dynamics rendering: it consumes score
 //! features and predicts `beat_period_standardized`, which downstream modules
 //! turn into a tempo curve and note timings.
+//!
+//! # Tempo-map MIDI policy
+//!
+//! Score tempo markings (numeric metronome marks and words such as
+//! Andante/Allegro) define **section boundaries**, but each section's emitted
+//! tempo is the model's realized average tempo over that section. This is
+//! option A from the completion plan: the model's audible timing is preserved
+//! exactly, no word-to-BPM table is needed, and tempo is not applied twice.
+//!
+//! Within a section, notes are re-expressed relative to that section's
+//! constant tempo rather than left on a seconds-derived tick grid. Baked-timing
+//! MIDI remains available via [`MidiTempoMode::BakedTiming`] for compatibility
+//! and testing.
+//!
+//! # Example
+//!
+//! ```no_run
+//! use rubato_generator::{write_midi, MidiOptions, TempoRenderer};
+//!
+//! # fn main() -> rubato_generator::Result<()> {
+//! let renderer = TempoRenderer::from_files(
+//!     "assets/model_config.json",
+//!     "assets/model.safetensors",
+//! )?;
+//! let (score, performance) = renderer.predict_musicxml("score.musicxml")?;
+//! write_midi(&score, &performance, MidiOptions::default(), "out.mid")?;
+//! # Ok(())
+//! # }
+//! ```
 
 pub mod config;
 pub mod error;
 pub mod features;
+pub mod midi;
 pub mod model;
 pub mod renderer;
 pub mod score;
@@ -16,6 +46,7 @@ pub mod tempo_map;
 pub use config::{ModelArgs, ModelConfig, TEMPO_OUTPUT};
 pub use error::{Error, Result};
 pub use features::compute_basis;
+pub use midi::{write_midi, write_midi_bytes, MidiOptions, MidiTempoMode};
 pub use model::TempoModel;
 pub use renderer::TempoRenderer;
 pub use score::{Note, Score, TimeSignature};

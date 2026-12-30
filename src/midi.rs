@@ -1,0 +1,285 @@
+//! MIDI output for tempo-only performances.
+//!
+//! The default [`MidiTempoMode::TempoMap`] mode writes section-average tempo
+//! events so playback reproduces the model's note timing exactly. The
+//! [`MidiTempoMode::BakedTiming`] mode keeps a fixed 120 BPM tempo and bakes
+//! the model timing into the note tick grid.
+
+use std::path::Path;
+
+use midly::num::{u15, u24, u28, u4, u7};
+use midly::{Format, Header, MetaMessage, MidiMessage, Smf, Timing, TrackEvent, TrackEventKind};
+
+use crate::error::{Error, Result};
+use crate::score::Score;
+use crate::tempo::TempoPerformance;
+use crate::tempo_map::TempoMap;
+
+const DEFAULT_TEMPO_MPQ: u32 = 500_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MidiTempoMode {
+    BakedTiming,
+    #[default]
+    TempoMap,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MidiOptions {
+    pub mode: MidiTempoMode,
+    pub ppq: u16,
+    pub velocity: u8,
+}
+
+impl Default for MidiOptions {
+    fn default() -> Self {
+        Self {
+            mode: MidiTempoMode::TempoMap,
+            ppq: 480,
+            velocity: 55,
+        }
+    }
+}
+
+/// Write a MIDI file to `path`.
+pub fn write_midi(
+    score: &Score,
+    performance: &TempoPerformance,
+    options: MidiOptions,
+    path: impl AsRef<Path>,
+) -> Result<()> {
+    let bytes = write_midi_bytes(score, performance, options)?;
+    let path = path.as_ref();
+    std::fs::write(path, bytes).map_err(|source| Error::Read {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+/// Encode a performance as a format-0 MIDI file.
+pub fn write_midi_bytes(
+    score: &Score,
+    performance: &TempoPerformance,
+    options: MidiOptions,
+) -> Result<Vec<u8>> {
+    let mut events = Vec::new();
+    match options.mode {
+        MidiTempoMode::TempoMap => {
+            let tempo_map = TempoMap::new(score, performance, options.ppq);
+            if tempo_map.sections.is_empty() {
+                events.push(AbsEvent::tempo(0, DEFAULT_TEMPO_MPQ));
+            } else {
+                for section in &tempo_map.sections {
+                    events.push(AbsEvent::tempo(
+                        section.tick,
+                        section.microseconds_per_quarter,
+                    ));
+                }
+            }
+            for signature in &score.time_signatures {
+                let beat = score.beat_map.beat_at(signature.start);
+                let seconds = performance.seconds_at_beat(beat);
+                let tick = tempo_map.event_tick(signature.start, seconds);
+                events.push(AbsEvent::time_signature(
+                    tick,
+                    signature.beats,
+                    signature.beat_type,
+                ));
+            }
+            append_note_events(
+                &mut events,
+                score,
+                performance,
+                options,
+                |note_index, quarter, seconds| {
+                    let _ = note_index;
+                    tempo_map.event_tick(quarter, seconds)
+                },
+            );
+        }
+        MidiTempoMode::BakedTiming => {
+            events.push(AbsEvent::tempo(0, DEFAULT_TEMPO_MPQ));
+            for signature in &score.time_signatures {
+                let beat = score.beat_map.beat_at(signature.start);
+                let seconds = performance.seconds_at_beat(beat);
+                events.push(AbsEvent::time_signature(
+                    baked_tick(seconds, options.ppq),
+                    signature.beats,
+                    signature.beat_type,
+                ));
+            }
+            append_note_events(&mut events, score, performance, options, |_, _, seconds| {
+                baked_tick(seconds, options.ppq)
+            });
+        }
+    }
+
+    let mut track = build_track(events)?;
+    let mut smf = Smf::new(Header {
+        format: Format::SingleTrack,
+        timing: Timing::Metrical(u15::from_int_lossy(options.ppq)),
+    });
+    smf.tracks.push(std::mem::take(&mut track));
+
+    let mut bytes = Vec::new();
+    smf.write_std(&mut bytes)
+        .map_err(|error| Error::Midi(error.to_string()))?;
+    Ok(bytes)
+}
+
+fn append_note_events(
+    events: &mut Vec<AbsEvent>,
+    score: &Score,
+    performance: &TempoPerformance,
+    options: MidiOptions,
+    tick_for: impl Fn(usize, f64, f64) -> u64,
+) {
+    let mut intervals: Vec<NoteInterval> = score
+        .notes
+        .iter()
+        .enumerate()
+        .map(|(index, note)| {
+            let timing = performance.notes[index];
+            let on = tick_for(index, note.start, timing.onset);
+            let off = tick_for(
+                index,
+                note.start + note.duration,
+                timing.onset + timing.duration,
+            )
+            .max(on);
+            NoteInterval {
+                pitch: note.pitch,
+                on,
+                off,
+            }
+        })
+        .collect();
+
+    sanitize_same_pitch_overlaps(&mut intervals);
+
+    for interval in intervals {
+        let key = u7::from_int_lossy(interval.pitch);
+        let velocity = u7::from_int_lossy(options.velocity);
+        events.push(AbsEvent {
+            tick: interval.off,
+            order: 2,
+            kind: TrackEventKind::Midi {
+                channel: u4::from_int_lossy(0),
+                message: MidiMessage::NoteOff { key, vel: 0.into() },
+            },
+        });
+        events.push(AbsEvent {
+            tick: interval.on,
+            order: 3,
+            kind: TrackEventKind::Midi {
+                channel: u4::from_int_lossy(0),
+                message: MidiMessage::NoteOn { key, vel: velocity },
+            },
+        });
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct NoteInterval {
+    pitch: u8,
+    on: u64,
+    off: u64,
+}
+
+/// Shorten earlier same-pitch notes so their note-offs never overlap the next
+/// note-on. The returned intervals retain their original order.
+fn sanitize_same_pitch_overlaps(intervals: &mut [NoteInterval]) {
+    let mut indices: Vec<usize> = (0..intervals.len()).collect();
+    indices.sort_by_key(|&index| (intervals[index].pitch, intervals[index].on));
+
+    let mut index = 0;
+    while index < indices.len() {
+        let pitch = intervals[indices[index]].pitch;
+        let mut group_end = index + 1;
+        while group_end < indices.len() && intervals[indices[group_end]].pitch == pitch {
+            group_end += 1;
+        }
+
+        for pair in indices[index..group_end].windows(2) {
+            let current = pair[0];
+            let next = pair[1];
+            let next_on = intervals[next].on;
+            if intervals[current].off > next_on {
+                intervals[current].off = next_on.max(intervals[current].on);
+            }
+        }
+        index = group_end;
+    }
+}
+
+fn baked_tick(seconds: f64, ppq: u16) -> u64 {
+    (seconds * ppq as f64 * 1_000_000.0 / DEFAULT_TEMPO_MPQ as f64)
+        .round()
+        .max(0.0) as u64
+}
+
+struct AbsEvent {
+    tick: u64,
+    /// Tempo, time signature, note-off, note-on, end-of-track.
+    order: u8,
+    kind: TrackEventKind<'static>,
+}
+
+impl AbsEvent {
+    fn tempo(tick: u64, mpq: u32) -> Self {
+        Self {
+            tick,
+            order: 0,
+            kind: TrackEventKind::Meta(MetaMessage::Tempo(u24::from_int_lossy(mpq))),
+        }
+    }
+
+    fn time_signature(tick: u64, beats: u32, beat_type: u32) -> Self {
+        let denominator = if beat_type == 0 {
+            0
+        } else {
+            beat_type.trailing_zeros() as u8
+        };
+        Self {
+            tick,
+            order: 1,
+            kind: TrackEventKind::Meta(MetaMessage::TimeSignature(
+                beats.min(u8::MAX as u32) as u8,
+                denominator,
+                24,
+                8,
+            )),
+        }
+    }
+}
+
+fn build_track(mut events: Vec<AbsEvent>) -> Result<Vec<TrackEvent<'static>>> {
+    let end_tick = events.iter().map(|event| event.tick).max().unwrap_or(0);
+    events.push(AbsEvent {
+        tick: end_tick,
+        order: u8::MAX,
+        kind: TrackEventKind::Meta(MetaMessage::EndOfTrack),
+    });
+    events.sort_by(|left, right| {
+        left.tick
+            .cmp(&right.tick)
+            .then(left.order.cmp(&right.order))
+    });
+
+    let mut track = Vec::with_capacity(events.len());
+    let mut previous = 0_u64;
+    for event in events {
+        let delta = event.tick.saturating_sub(previous);
+        if delta > u28::max_value().as_int() as u64 {
+            return Err(Error::Midi(format!(
+                "event delta {delta} exceeds the MIDI 28-bit limit"
+            )));
+        }
+        track.push(TrackEvent {
+            delta: u28::from_int_lossy(delta as u32),
+            kind: event.kind,
+        });
+        previous = event.tick;
+    }
+    Ok(track)
+}

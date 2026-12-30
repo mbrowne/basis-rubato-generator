@@ -28,6 +28,9 @@ pub enum Error {
 
     #[error("failed to parse score: {0}")]
     ScoreParse(String),
+
+    #[error("failed to write MIDI: {0}")]
+    Midi(String),
 }
 
 /// Convenient result alias for this crate.

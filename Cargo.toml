@@ -6,6 +6,7 @@ description = "Tempo-only Rust inference for basismixer's beat-period model"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+midly = "0.5"
 musicxml = "1.1"
 safetensors = "0.4"
 serde = { version = "1", features = ["derive"] }
