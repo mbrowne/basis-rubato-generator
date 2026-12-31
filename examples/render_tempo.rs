@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (score, performance) = renderer.predict_musicxml(&input)?;
     write_midi(&score, &performance, MidiOptions::default(), &output)?;
     println!(
-        "wrote {} notes in {} parts to {} ({} tempo sections)",
+        "wrote {} notes from {} source parts to {} ({} tempo sections)",
         score.notes.len(),
         score.parts.len(),
         output.display(),

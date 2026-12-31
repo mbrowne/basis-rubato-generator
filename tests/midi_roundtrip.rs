@@ -215,19 +215,41 @@ fn assert_notes_match(
     assert_note_sets_match(reconstructed, &expected, tolerance, "all parts");
 }
 
+fn expected_track_keys(score: &Score) -> Vec<(usize, u8)> {
+    let mut keys = Vec::new();
+    for part_index in 0..score.parts.len() {
+        let mut staves: Vec<u8> = score
+            .notes
+            .iter()
+            .filter(|note| note.part == part_index)
+            .map(|note| note.staff.unwrap_or(1))
+            .collect();
+        staves.sort_unstable();
+        staves.dedup();
+        if staves.is_empty() {
+            staves.push(1);
+        }
+        keys.extend(staves.into_iter().map(|staff| (part_index, staff)));
+    }
+    keys
+}
+
 fn assert_part_tracks_match(
     tracks: &[ReconstructedTrack],
     score: &Score,
     performance: &rubato_generator::TempoPerformance,
     tolerance: f64,
 ) {
-    assert_eq!(tracks.len(), score.parts.len(), "part track count");
-    for (part_index, (track, part)) in tracks.iter().zip(&score.parts).enumerate() {
+    let expected_keys = expected_track_keys(score);
+    assert_eq!(tracks.len(), expected_keys.len(), "part/staff track count");
+    for (track_index, (track, &(part_index, staff))) in
+        tracks.iter().zip(&expected_keys).enumerate()
+    {
         let expected: Vec<(u8, f64, f64)> = score
             .notes
             .iter()
             .enumerate()
-            .filter(|(_, note)| note.part == part_index)
+            .filter(|(_, note)| note.part == part_index && note.staff.unwrap_or(1) == staff)
             .map(|(index, note)| {
                 let timing = performance.notes[index];
                 (note.pitch, timing.onset, timing.onset + timing.duration)
@@ -237,7 +259,10 @@ fn assert_part_tracks_match(
             &track.notes,
             &expected,
             tolerance,
-            &format!("part {part_index} ({})", part.name),
+            &format!(
+                "track {track_index} ({}, part {part_index}, staff {staff})",
+                score.parts[part_index].name
+            ),
         );
     }
 }
@@ -314,6 +339,151 @@ fn baked_mode_uses_one_fixed_tempo_and_matches_model_timing() {
     assert_eq!(reconstructed.tempo_events, vec![(0, 500_000)]);
     let tolerance = 0.5 * 500_000.0 / (ppq as f64 * 1_000_000.0) + 1e-6;
     assert_notes_match(&reconstructed.notes, &score, &performance, tolerance);
+    assert_part_tracks_match(&reconstructed.tracks, &score, &performance, tolerance);
+}
+
+#[test]
+fn multi_staff_parts_are_written_to_separate_tracks() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1">
+      <part-name>Strings</part-name>
+      <score-instrument id="P1-I1">
+        <instrument-name>Violin II</instrument-name>
+      </score-instrument>
+      <midi-instrument id="P1-I1">
+        <midi-channel>1</midi-channel>
+        <midi-program>41</midi-program>
+      </midi-instrument>
+    </score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <staves>2</staves>
+      </attributes>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>4</duration><voice>1</voice><staff>1</staff>
+      </note>
+      <backup><duration>4</duration></backup>
+      <note>
+        <pitch><step>G</step><octave>3</octave></pitch>
+        <duration>4</duration><voice>2</voice><staff>2</staff>
+      </note>
+    </measure>
+  </part>
+</score-partwise>
+"#;
+    let score = Score::from_partwise(musicxml::parser::parse_from_xml_str(xml).unwrap()).unwrap();
+    assert_eq!(score.parts.len(), 1);
+
+    let renderer = renderer();
+    let performance = renderer.predict_score(&score).unwrap();
+    let bytes = write_midi_bytes(&score, &performance, MidiOptions::default()).unwrap();
+    let (reconstructed, ppq) = reconstruct(&bytes);
+
+    assert_eq!(reconstructed.tracks.len(), 2);
+    assert_eq!(
+        reconstructed.tracks[0].name.as_deref(),
+        Some("Strings (Staff 1)")
+    );
+    assert_eq!(
+        reconstructed.tracks[1].name.as_deref(),
+        Some("Strings (Staff 2)")
+    );
+    assert_eq!(reconstructed.tracks[0].notes.len(), 1);
+    assert_eq!(reconstructed.tracks[1].notes.len(), 1);
+    assert_eq!(reconstructed.tracks[0].notes[0].0, 60);
+    assert_eq!(reconstructed.tracks[1].notes[0].0, 55);
+    assert_ne!(
+        reconstructed.tracks[0].note_channels,
+        reconstructed.tracks[1].note_channels
+    );
+
+    let max_mpq = reconstructed
+        .tempo_events
+        .iter()
+        .map(|&(_, mpq)| mpq)
+        .max()
+        .unwrap();
+    let tolerance = 0.5 * max_mpq as f64 / (ppq as f64 * 1_000_000.0) + 1e-6;
+    assert_part_tracks_match(&reconstructed.tracks, &score, &performance, tolerance);
+}
+
+#[test]
+fn ties_do_not_cross_staff_boundaries() {
+    let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list>
+    <score-part id="P1"><part-name>Strings</part-name></score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>1</divisions>
+        <time><beats>4</beats><beat-type>4</beat-type></time>
+        <staves>2</staves>
+      </attributes>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>4</duration><tie type="start"/>
+        <voice>1</voice><staff>1</staff>
+      </note>
+      <backup><duration>4</duration></backup>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>4</duration><tie type="start"/>
+        <voice>2</voice><staff>2</staff>
+      </note>
+    </measure>
+    <measure number="2">
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>4</duration><tie type="stop"/>
+        <voice>1</voice><staff>1</staff>
+      </note>
+      <backup><duration>4</duration></backup>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>4</duration><tie type="stop"/>
+        <voice>2</voice><staff>2</staff>
+      </note>
+    </measure>
+  </part>
+</score-partwise>
+"#;
+    let score = Score::from_partwise(musicxml::parser::parse_from_xml_str(xml).unwrap()).unwrap();
+    assert_eq!(
+        score.notes.len(),
+        2,
+        "ties should stay within their own staff"
+    );
+    assert_eq!(score.notes[0].part, score.notes[1].part);
+    assert_ne!(score.notes[0].staff, score.notes[1].staff);
+    assert!(score.notes.iter().all(|note| note.tie_resolved));
+    assert!(score.notes.iter().all(|note| note.duration == 8.0));
+
+    let renderer = renderer();
+    let performance = renderer.predict_score(&score).unwrap();
+    let bytes = write_midi_bytes(&score, &performance, MidiOptions::default()).unwrap();
+    let (reconstructed, ppq) = reconstruct(&bytes);
+    assert_eq!(reconstructed.tracks.len(), 2);
+    assert!(reconstructed
+        .tracks
+        .iter()
+        .all(|track| track.notes.len() == 1));
+
+    let max_mpq = reconstructed
+        .tempo_events
+        .iter()
+        .map(|&(_, mpq)| mpq)
+        .max()
+        .unwrap();
+    let tolerance = 0.5 * max_mpq as f64 / (ppq as f64 * 1_000_000.0) + 1e-6;
     assert_part_tracks_match(&reconstructed.tracks, &score, &performance, tolerance);
 }
 

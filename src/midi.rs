@@ -6,7 +6,8 @@
 //! the model timing into the note tick grid.
 //!
 //! Output is format 1 with a conductor track followed by one track per source
-//! MusicXML part. Part names, instruments, channels, and programs are retained
+//! MusicXML part. Parts with multiple staves are split into one track per
+//! staff. Part/staff names, instruments, channels, and programs are retained
 //! when the score supplies them.
 
 use std::path::Path;
@@ -45,6 +46,52 @@ impl Default for MidiOptions {
     }
 }
 
+struct OutputTrack<'a> {
+    part_index: usize,
+    staff: u8,
+    name: String,
+    instrument_name: Option<&'a str>,
+    midi_channel: Option<u8>,
+    midi_program: Option<u8>,
+}
+
+fn output_tracks(score: &Score) -> Vec<OutputTrack<'_>> {
+    let mut staves_by_part = vec![Vec::new(); score.parts.len()];
+    for note in &score.notes {
+        if let Some(staves) = staves_by_part.get_mut(note.part) {
+            let staff = note.staff.unwrap_or(1);
+            if !staves.contains(&staff) {
+                staves.push(staff);
+            }
+        }
+    }
+
+    let mut tracks = Vec::new();
+    for (part_index, part) in score.parts.iter().enumerate() {
+        let staves = &mut staves_by_part[part_index];
+        staves.sort_unstable();
+        if staves.is_empty() {
+            staves.push(1);
+        }
+        let multiple_staves = staves.len() > 1;
+        for &staff in staves.iter() {
+            tracks.push(OutputTrack {
+                part_index,
+                staff,
+                name: if multiple_staves {
+                    format!("{} (Staff {staff})", part.name)
+                } else {
+                    part.name.clone()
+                },
+                instrument_name: part.instrument_name.as_deref(),
+                midi_channel: part.midi_channel,
+                midi_program: part.midi_program,
+            });
+        }
+    }
+    tracks
+}
+
 /// Write a MIDI file to `path`.
 pub fn write_midi(
     score: &Score,
@@ -63,28 +110,30 @@ pub fn write_midi(
 /// Encode a performance as a format-1 MIDI file.
 ///
 /// Track 0 is a conductor track with tempo and time-signature events. Each
-/// following track corresponds to one source score part, in score order.
+/// following track corresponds to one source score part, split by staff when
+/// the part contains multiple staves.
 pub fn write_midi_bytes(
     score: &Score,
     performance: &TempoPerformance,
     options: MidiOptions,
 ) -> Result<Vec<u8>> {
-    let channels = midi_channels(score);
+    let tracks = output_tracks(score);
+    let channels = midi_channels(&tracks);
     let mut conductor_events: Vec<AbsEvent<'_>> = Vec::new();
-    let mut part_events: Vec<Vec<AbsEvent<'_>>> = Vec::with_capacity(score.parts.len());
+    let mut track_events: Vec<Vec<AbsEvent<'_>>> = Vec::with_capacity(tracks.len());
 
-    for part in &score.parts {
-        let mut events = vec![AbsEvent::track_name(0, &part.name)];
-        if let Some(instrument_name) = &part.instrument_name {
+    for track in &tracks {
+        let mut events = vec![AbsEvent::track_name(0, &track.name)];
+        if let Some(instrument_name) = track.instrument_name {
             events.push(AbsEvent::instrument_name(0, instrument_name));
         }
-        part_events.push(events);
+        track_events.push(events);
     }
-    for (part_index, part) in score.parts.iter().enumerate() {
-        if let Some(program) = part.midi_program.and_then(zero_based_program) {
-            part_events[part_index].push(AbsEvent::program_change(
+    for (track_index, track) in tracks.iter().enumerate() {
+        if let Some(program) = track.midi_program.and_then(zero_based_program) {
+            track_events[track_index].push(AbsEvent::program_change(
                 0,
-                channels[part_index],
+                channels[track_index],
                 program,
             ));
         }
@@ -113,13 +162,13 @@ pub fn write_midi_bytes(
                     signature.beat_type,
                 ));
             }
-            for (part_index, events) in part_events.iter_mut().enumerate() {
+            for (track_index, events) in track_events.iter_mut().enumerate() {
                 append_note_events(
                     events,
                     score,
                     performance,
-                    part_index,
-                    channels[part_index],
+                    &tracks[track_index],
+                    channels[track_index],
                     options,
                     |_, quarter, seconds| tempo_map.event_tick(quarter, seconds),
                 );
@@ -136,13 +185,13 @@ pub fn write_midi_bytes(
                     signature.beat_type,
                 ));
             }
-            for (part_index, events) in part_events.iter_mut().enumerate() {
+            for (track_index, events) in track_events.iter_mut().enumerate() {
                 append_note_events(
                     events,
                     score,
                     performance,
-                    part_index,
-                    channels[part_index],
+                    &tracks[track_index],
+                    channels[track_index],
                     options,
                     |_, _, seconds| baked_tick(seconds, options.ppq),
                 );
@@ -155,7 +204,7 @@ pub fn write_midi_bytes(
         timing: Timing::Metrical(u15::from_int_lossy(options.ppq)),
     });
     smf.tracks.push(build_track(conductor_events)?);
-    for events in part_events {
+    for events in track_events {
         smf.tracks.push(build_track(events)?);
     }
 
@@ -169,7 +218,7 @@ fn append_note_events<'a>(
     events: &mut Vec<AbsEvent<'a>>,
     score: &Score,
     performance: &TempoPerformance,
-    part_index: usize,
+    track: &OutputTrack<'_>,
     channel: u8,
     options: MidiOptions,
     tick_for: impl Fn(usize, f64, f64) -> u64,
@@ -178,7 +227,7 @@ fn append_note_events<'a>(
         .notes
         .iter()
         .enumerate()
-        .filter(|(_, note)| note.part == part_index)
+        .filter(|(_, note)| note.part == track.part_index && note.staff.unwrap_or(1) == track.staff)
         .map(|(index, note)| {
             let timing = performance.notes[index];
             let on = tick_for(index, note.start, timing.onset);
@@ -221,22 +270,23 @@ fn append_note_events<'a>(
     }
 }
 
-fn midi_channels(score: &Score) -> Vec<u8> {
-    let mut channels: Vec<Option<u8>> = score
-        .parts
-        .iter()
-        .map(|part| {
-            part.midi_channel
-                .and_then(|channel| (1..=16).contains(&channel).then_some(channel - 1))
-        })
-        .collect();
-
+fn midi_channels(tracks: &[OutputTrack<'_>]) -> Vec<u8> {
+    let mut channels: Vec<Option<u8>> = vec![None; tracks.len()];
     let mut used = [false; 16];
-    for channel in channels.iter().flatten() {
-        used[*channel as usize] = true;
-    }
-    let mut available: Vec<u8> = (0..16).filter(|channel| !used[*channel as usize]).collect();
 
+    // Honor source channels when they are unique. Multiple staves from one
+    // MusicXML part often share a part-level channel, so later duplicates are
+    // assigned a free channel to keep the output tracks independent.
+    for (index, track) in tracks.iter().enumerate() {
+        if let Some(channel) = track.midi_channel.and_then(zero_based_channel) {
+            if !used[channel as usize] {
+                channels[index] = Some(channel);
+                used[channel as usize] = true;
+            }
+        }
+    }
+
+    let mut available: Vec<u8> = (0..16).filter(|channel| !used[*channel as usize]).collect();
     for (index, channel) in channels.iter_mut().enumerate() {
         if channel.is_none() {
             *channel = Some(if available.is_empty() {
@@ -251,6 +301,10 @@ fn midi_channels(score: &Score) -> Vec<u8> {
         .into_iter()
         .map(|channel| channel.unwrap_or(0))
         .collect()
+}
+
+fn zero_based_channel(channel: u8) -> Option<u8> {
+    (1..=16).contains(&channel).then_some(channel - 1)
 }
 
 fn zero_based_program(program: u8) -> Option<u8> {

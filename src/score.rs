@@ -769,18 +769,19 @@ impl PartParser {
         let note_count = self.notes.len();
         let mut tie_prev = vec![None; note_count];
         let mut tie_next = vec![None; note_count];
-        let mut ongoing: HashMap<u8, usize> = HashMap::new();
+        let mut ongoing: HashMap<(u8, Option<u8>, String), usize> = HashMap::new();
 
         for (index, (&stop, &start)) in self.tie_stops.iter().zip(&self.tie_starts).enumerate() {
-            let pitch = self.notes[index].pitch;
+            let note = &self.notes[index];
+            let key = (note.pitch, note.staff, note.voice.clone());
             if stop {
-                if let Some(previous) = ongoing.remove(&pitch) {
+                if let Some(previous) = ongoing.remove(&key) {
                     tie_prev[index] = Some(previous);
                     tie_next[previous] = Some(index);
                 }
             }
             if start {
-                ongoing.insert(pitch, index);
+                ongoing.insert(key, index);
             }
         }
 
