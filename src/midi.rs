@@ -4,6 +4,10 @@
 //! events so playback reproduces the model's note timing exactly. The
 //! [`MidiTempoMode::BakedTiming`] mode keeps a fixed 120 BPM tempo and bakes
 //! the model timing into the note tick grid.
+//!
+//! Output is format 1 with a conductor track followed by one track per source
+//! MusicXML part. Part names, instruments, channels, and programs are retained
+//! when the score supplies them.
 
 use std::path::Path;
 
@@ -56,21 +60,44 @@ pub fn write_midi(
     })
 }
 
-/// Encode a performance as a format-0 MIDI file.
+/// Encode a performance as a format-1 MIDI file.
+///
+/// Track 0 is a conductor track with tempo and time-signature events. Each
+/// following track corresponds to one source score part, in score order.
 pub fn write_midi_bytes(
     score: &Score,
     performance: &TempoPerformance,
     options: MidiOptions,
 ) -> Result<Vec<u8>> {
-    let mut events = Vec::new();
+    let channels = midi_channels(score);
+    let mut conductor_events: Vec<AbsEvent<'_>> = Vec::new();
+    let mut part_events: Vec<Vec<AbsEvent<'_>>> = Vec::with_capacity(score.parts.len());
+
+    for part in &score.parts {
+        let mut events = vec![AbsEvent::track_name(0, &part.name)];
+        if let Some(instrument_name) = &part.instrument_name {
+            events.push(AbsEvent::instrument_name(0, instrument_name));
+        }
+        part_events.push(events);
+    }
+    for (part_index, part) in score.parts.iter().enumerate() {
+        if let Some(program) = part.midi_program.and_then(zero_based_program) {
+            part_events[part_index].push(AbsEvent::program_change(
+                0,
+                channels[part_index],
+                program,
+            ));
+        }
+    }
+
     match options.mode {
         MidiTempoMode::TempoMap => {
             let tempo_map = TempoMap::new(score, performance, options.ppq);
             if tempo_map.sections.is_empty() {
-                events.push(AbsEvent::tempo(0, DEFAULT_TEMPO_MPQ));
+                conductor_events.push(AbsEvent::tempo(0, DEFAULT_TEMPO_MPQ));
             } else {
                 for section in &tempo_map.sections {
-                    events.push(AbsEvent::tempo(
+                    conductor_events.push(AbsEvent::tempo(
                         section.tick,
                         section.microseconds_per_quarter,
                     ));
@@ -80,46 +107,57 @@ pub fn write_midi_bytes(
                 let beat = score.beat_map.beat_at(signature.start);
                 let seconds = performance.seconds_at_beat(beat);
                 let tick = tempo_map.event_tick(signature.start, seconds);
-                events.push(AbsEvent::time_signature(
+                conductor_events.push(AbsEvent::time_signature(
                     tick,
                     signature.beats,
                     signature.beat_type,
                 ));
             }
-            append_note_events(
-                &mut events,
-                score,
-                performance,
-                options,
-                |note_index, quarter, seconds| {
-                    let _ = note_index;
-                    tempo_map.event_tick(quarter, seconds)
-                },
-            );
+            for (part_index, events) in part_events.iter_mut().enumerate() {
+                append_note_events(
+                    events,
+                    score,
+                    performance,
+                    part_index,
+                    channels[part_index],
+                    options,
+                    |_, quarter, seconds| tempo_map.event_tick(quarter, seconds),
+                );
+            }
         }
         MidiTempoMode::BakedTiming => {
-            events.push(AbsEvent::tempo(0, DEFAULT_TEMPO_MPQ));
+            conductor_events.push(AbsEvent::tempo(0, DEFAULT_TEMPO_MPQ));
             for signature in &score.time_signatures {
                 let beat = score.beat_map.beat_at(signature.start);
                 let seconds = performance.seconds_at_beat(beat);
-                events.push(AbsEvent::time_signature(
+                conductor_events.push(AbsEvent::time_signature(
                     baked_tick(seconds, options.ppq),
                     signature.beats,
                     signature.beat_type,
                 ));
             }
-            append_note_events(&mut events, score, performance, options, |_, _, seconds| {
-                baked_tick(seconds, options.ppq)
-            });
+            for (part_index, events) in part_events.iter_mut().enumerate() {
+                append_note_events(
+                    events,
+                    score,
+                    performance,
+                    part_index,
+                    channels[part_index],
+                    options,
+                    |_, _, seconds| baked_tick(seconds, options.ppq),
+                );
+            }
         }
     }
 
-    let mut track = build_track(events)?;
     let mut smf = Smf::new(Header {
-        format: Format::SingleTrack,
+        format: Format::Parallel,
         timing: Timing::Metrical(u15::from_int_lossy(options.ppq)),
     });
-    smf.tracks.push(std::mem::take(&mut track));
+    smf.tracks.push(build_track(conductor_events)?);
+    for events in part_events {
+        smf.tracks.push(build_track(events)?);
+    }
 
     let mut bytes = Vec::new();
     smf.write_std(&mut bytes)
@@ -127,10 +165,12 @@ pub fn write_midi_bytes(
     Ok(bytes)
 }
 
-fn append_note_events(
-    events: &mut Vec<AbsEvent>,
+fn append_note_events<'a>(
+    events: &mut Vec<AbsEvent<'a>>,
     score: &Score,
     performance: &TempoPerformance,
+    part_index: usize,
+    channel: u8,
     options: MidiOptions,
     tick_for: impl Fn(usize, f64, f64) -> u64,
 ) {
@@ -138,6 +178,7 @@ fn append_note_events(
         .notes
         .iter()
         .enumerate()
+        .filter(|(_, note)| note.part == part_index)
         .map(|(index, note)| {
             let timing = performance.notes[index];
             let on = tick_for(index, note.start, timing.onset);
@@ -160,11 +201,12 @@ fn append_note_events(
     for interval in intervals {
         let key = u7::from_int_lossy(interval.pitch);
         let velocity = u7::from_int_lossy(options.velocity);
+        let channel = u4::from_int_lossy(channel);
         events.push(AbsEvent {
             tick: interval.off,
             order: 2,
             kind: TrackEventKind::Midi {
-                channel: u4::from_int_lossy(0),
+                channel,
                 message: MidiMessage::NoteOff { key, vel: 0.into() },
             },
         });
@@ -172,11 +214,47 @@ fn append_note_events(
             tick: interval.on,
             order: 3,
             kind: TrackEventKind::Midi {
-                channel: u4::from_int_lossy(0),
+                channel,
                 message: MidiMessage::NoteOn { key, vel: velocity },
             },
         });
     }
+}
+
+fn midi_channels(score: &Score) -> Vec<u8> {
+    let mut channels: Vec<Option<u8>> = score
+        .parts
+        .iter()
+        .map(|part| {
+            part.midi_channel
+                .and_then(|channel| (1..=16).contains(&channel).then_some(channel - 1))
+        })
+        .collect();
+
+    let mut used = [false; 16];
+    for channel in channels.iter().flatten() {
+        used[*channel as usize] = true;
+    }
+    let mut available: Vec<u8> = (0..16).filter(|channel| !used[*channel as usize]).collect();
+
+    for (index, channel) in channels.iter_mut().enumerate() {
+        if channel.is_none() {
+            *channel = Some(if available.is_empty() {
+                (index % 16) as u8
+            } else {
+                available.remove(0)
+            });
+        }
+    }
+
+    channels
+        .into_iter()
+        .map(|channel| channel.unwrap_or(0))
+        .collect()
+}
+
+fn zero_based_program(program: u8) -> Option<u8> {
+    (1..=128).contains(&program).then_some(program - 1)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -218,14 +296,15 @@ fn baked_tick(seconds: f64, ppq: u16) -> u64 {
         .max(0.0) as u64
 }
 
-struct AbsEvent {
+struct AbsEvent<'a> {
     tick: u64,
-    /// Tempo, time signature, note-off, note-on, end-of-track.
+    /// Track metadata/tempo, time signature/program, note-off, note-on,
+    /// end-of-track.
     order: u8,
-    kind: TrackEventKind<'static>,
+    kind: TrackEventKind<'a>,
 }
 
-impl AbsEvent {
+impl<'a> AbsEvent<'a> {
     fn tempo(tick: u64, mpq: u32) -> Self {
         Self {
             tick,
@@ -251,9 +330,38 @@ impl AbsEvent {
             )),
         }
     }
+
+    fn track_name(tick: u64, name: &'a str) -> Self {
+        Self {
+            tick,
+            order: 0,
+            kind: TrackEventKind::Meta(MetaMessage::TrackName(name.as_bytes())),
+        }
+    }
+
+    fn instrument_name(tick: u64, name: &'a str) -> Self {
+        Self {
+            tick,
+            order: 0,
+            kind: TrackEventKind::Meta(MetaMessage::InstrumentName(name.as_bytes())),
+        }
+    }
+
+    fn program_change(tick: u64, channel: u8, program: u8) -> Self {
+        Self {
+            tick,
+            order: 1,
+            kind: TrackEventKind::Midi {
+                channel: u4::from_int_lossy(channel),
+                message: MidiMessage::ProgramChange {
+                    program: u7::from_int_lossy(program),
+                },
+            },
+        }
+    }
 }
 
-fn build_track(mut events: Vec<AbsEvent>) -> Result<Vec<TrackEvent<'static>>> {
+fn build_track<'a>(mut events: Vec<AbsEvent<'a>>) -> Result<Vec<TrackEvent<'a>>> {
     let end_tick = events.iter().map(|event| event.tick).max().unwrap_or(0);
     events.push(AbsEvent {
         tick: end_tick,

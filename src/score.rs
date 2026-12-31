@@ -10,17 +10,33 @@ use std::path::Path;
 use musicxml::datatypes::{StartStop, StartStopContinue, Step, WedgeType};
 use musicxml::elements::{
     ArticulationsType, AudibleType, DirectionTypeContents, DynamicsType, MeasureElement,
-    MetronomeContents, NotationContentTypes, NoteType, PartElement, TimeBeatContents,
+    MetronomeContents, NotationContentTypes, NoteType, PartElement, PartListElement, ScorePartwise,
+    TimeBeatContents,
 };
 use musicxml::read_score_partwise;
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Result};
 
+/// Source-part metadata needed to keep MusicXML parts distinct in output.
+#[derive(Debug, Clone, Serialize)]
+pub struct PartInfo {
+    /// MusicXML `<part>` / `<score-part>` identifier.
+    pub id: String,
+    pub name: String,
+    pub instrument_name: Option<String>,
+    /// One-based MIDI channel from the source, when supplied.
+    pub midi_channel: Option<u8>,
+    /// One-based MIDI program from the source, when supplied.
+    pub midi_program: Option<u8>,
+}
+
 /// A parsed score with a merged-part note list.
 #[derive(Debug, Clone, Serialize)]
 pub struct Score {
     pub notes: Vec<Note>,
+    /// Source parts in score order. `Note::part` indexes into this vector.
+    pub parts: Vec<PartInfo>,
     pub measures: Vec<Measure>,
     pub time_signatures: Vec<TimeSignature>,
     pub tempo_directions: Vec<TempoDirection>,
@@ -40,6 +56,8 @@ pub struct Score {
 #[derive(Debug, Clone, Serialize)]
 pub struct Note {
     pub id: String,
+    /// Index into `Score::parts` identifying the source MusicXML part.
+    pub part: usize,
     pub pitch: u8,
     pub start: f64,
     pub duration: f64,
@@ -178,8 +196,19 @@ impl Score {
         let mut part_notes = Vec::new();
         let mut part_ends = Vec::new();
         let mut end_quarter = 0.0_f64;
+        let mut part_info = part_info_by_id(&score);
+        let mut parts = Vec::with_capacity(score.content.part.len());
 
         for (part_index, part) in score.content.part.iter().enumerate() {
+            let part_id = part.attributes.id.0.clone();
+            parts.push(part_info.remove(&part_id).unwrap_or_else(|| PartInfo {
+                name: part_id.clone(),
+                id: part_id,
+                instrument_name: None,
+                midi_channel: None,
+                midi_program: None,
+            }));
+
             let mut parser = PartParser {
                 part_index,
                 divisions: 1.0,
@@ -281,6 +310,7 @@ impl Score {
 
         Ok(Self {
             notes,
+            parts,
             measures,
             time_signatures,
             tempo_directions,
@@ -309,6 +339,51 @@ impl Score {
             .find(|measure| measure.start <= quarter + 1e-9)
             .map_or(0.0, |measure| measure.start)
     }
+}
+
+fn part_info_by_id(score: &ScorePartwise) -> HashMap<String, PartInfo> {
+    let mut parts = HashMap::new();
+    for element in &score.content.part_list.content.content {
+        let PartListElement::ScorePart(score_part) = element else {
+            continue;
+        };
+        let score_instrument = score_part.content.score_instrument.first();
+        let midi_instrument = score_instrument
+            .and_then(|instrument| {
+                score_part
+                    .content
+                    .midi_instrument
+                    .iter()
+                    .find(|midi| midi.attributes.id.0 == instrument.attributes.id.0)
+            })
+            .or_else(|| score_part.content.midi_instrument.first());
+        let instrument_name = score_instrument
+            .map(|instrument| instrument.content.instrument_name.content.clone())
+            .or_else(|| {
+                midi_instrument.and_then(|midi| {
+                    midi.content
+                        .midi_name
+                        .as_ref()
+                        .map(|name| name.content.clone())
+                })
+            });
+        let id = score_part.attributes.id.0.clone();
+        parts.insert(
+            id.clone(),
+            PartInfo {
+                id,
+                name: score_part.content.part_name.content.clone(),
+                instrument_name,
+                midi_channel: midi_instrument
+                    .and_then(|midi| midi.content.midi_channel.as_ref())
+                    .map(|channel| channel.content.0),
+                midi_program: midi_instrument
+                    .and_then(|midi| midi.content.midi_program.as_ref())
+                    .map(|program| program.content.0),
+            },
+        );
+    }
+    parts
 }
 
 #[derive(Clone, Copy)]
@@ -746,6 +821,7 @@ impl PartParser {
     ) {
         self.notes.push(Note {
             id: String::new(),
+            part: self.part_index,
             pitch,
             start,
             duration,

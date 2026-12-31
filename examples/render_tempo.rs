@@ -26,8 +26,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (score, performance) = renderer.predict_musicxml(&input)?;
     write_midi(&score, &performance, MidiOptions::default(), &output)?;
     println!(
-        "wrote {} notes to {} ({} tempo sections)",
+        "wrote {} notes in {} parts to {} ({} tempo sections)",
         score.notes.len(),
+        score.parts.len(),
         output.display(),
         rubato_generator::TempoMap::new(&score, &performance, MidiOptions::default().ppq)
             .sections

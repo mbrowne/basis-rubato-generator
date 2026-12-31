@@ -49,7 +49,7 @@ pub use features::compute_basis;
 pub use midi::{write_midi, write_midi_bytes, MidiOptions, MidiTempoMode};
 pub use model::TempoModel;
 pub use renderer::TempoRenderer;
-pub use score::{Note, Score, TimeSignature};
+pub use score::{Note, PartInfo, Score, TimeSignature};
 pub use tempo::{
     aggregate_onsetwise, decode_tempo, group_onsets, rescale_beat_period, tempo_curve, NoteTiming,
     OnsetGroup, TempoCurve, TempoPerformance, DEFAULT_BEAT_PERIOD_MEAN, DEFAULT_BEAT_PERIOD_STD,

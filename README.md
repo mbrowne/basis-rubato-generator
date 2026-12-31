@@ -8,7 +8,8 @@ The crate runs without a Python, PyTorch, or partitura runtime. It includes:
 - config-driven extraction of basismixer-compatible onset basis features;
 - pure-Rust BiGRU inference for `beat_period_standardized` using exported safetensors weights;
 - tempo decoding and score-relative note timing; and
-- format-0 MIDI output with either a section-average tempo map or fixed-tempo baked timing.
+- format-1 MIDI output with a conductor track and one track per source score part, preserving part names, instruments, channels, and programs where supplied;
+- either a section-average tempo map or fixed-tempo baked timing.
 
 ## Requirements
 
@@ -32,7 +33,7 @@ cargo run --example render_tempo -- \
   /tmp/synthetic.mid
 ```
 
-The example prints the number of notes and tempo sections written. The default MIDI settings are tempo-map mode, 480 PPQ, and velocity 55.
+The example prints the number of notes, source parts, and tempo sections written. The default MIDI settings are tempo-map mode, 480 PPQ, and velocity 55. Track 0 is the conductor track; each subsequent track preserves one source score part, including its name and instrument metadata where available.
 
 ## Library usage
 
