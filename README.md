@@ -1,6 +1,6 @@
-# rubato-generator
+# basis-rubato-generator
 
-`rubato-generator` is a Rust, tempo-only port of much of [basismixer](https://github.com/OFAI/basismixer). It turns a MusicXML score into an expressive tempo performance and writes the result as MIDI. It does not implement basismixer's dynamics prediction.
+`basis-rubato-generator` is a Rust, tempo-only port of much of [basismixer](https://github.com/OFAI/basismixer). It turns a MusicXML score into an expressive tempo performance and writes the result as MIDI. It does not implement basismixer's dynamics prediction.
 
 The crate runs without a Python, PyTorch, or partitura runtime. It includes:
 
