@@ -9,7 +9,8 @@ The crate runs without a Python, PyTorch, or partitura runtime. It includes:
 - pure-Rust BiGRU inference for `beat_period_standardized` using exported safetensors weights;
 - tempo decoding and score-relative note timing; and
 - format-1 MIDI output with a conductor track and one track per source score part, split into separate staff tracks for multi-staff parts, preserving part/staff names, instruments, channels, and programs where supplied;
-- either a section-average tempo map or fixed-tempo baked timing.
+- either a section-average tempo map or fixed-tempo baked timing; and
+- an opt-in `RenderSession` pipeline with a caller-processable event buffer and optional measure-sized views over one cached full-score inference.
 
 ## Requirements
 
@@ -59,8 +60,111 @@ The main public entry points are:
 - `TempoRenderer::predict_musicxml` for end-to-end MusicXML inference;
 - `TempoRenderer::predict_score` for an already parsed `Score`;
 - `TempoModel::predict_tempo` for tempo inference from onset-basis rows;
-- `write_midi` / `write_midi_bytes` for MIDI output; and
+- `write_midi` / `write_midi_bytes` for MIDI output;
+- `RenderSession` for the opt-in whole-score pipeline and optional measure views;
 - `TempoMap` / `TempoSection` for inspecting the generated tempo map.
+
+## Pipeline sessions
+
+When another component needs to process tempo-adjusted notes before the final
+MIDI exists, use `RenderSession`. A session parses once, runs basis extraction,
+model inference, and tempo decoding exactly once, builds one global tempo map,
+and exposes an owned, absolute-tick event buffer. `finish()` performs the only
+MIDI serialization; no intermediate `.mid` bytes or temporary files are needed.
+
+The whole-score path is the fast path:
+
+```rust,no_run
+use midly::MidiMessage;
+use rubato_generator::{EventKind, MidiOptions, RenderSession, TempoRenderer, TrackEvent};
+
+# fn main() -> rubato_generator::Result<()> {
+let renderer = TempoRenderer::from_files(
+    "assets/model_config.json",
+    "assets/model.safetensors",
+)?;
+let mut session =
+    RenderSession::from_musicxml(&renderer, "score.musicxml", MidiOptions::default())?;
+
+for track in session.tracks_mut() {
+    let channel = track.channel();
+    for event in track.events_mut() {
+        if let EventKind::Midi {
+            message: MidiMessage::NoteOn { vel, .. },
+            ..
+        } = &mut event.kind
+        {
+            *vel = midly::num::u7::from_int_lossy(72);
+        }
+    }
+    track.push_event(TrackEvent::midi(
+        0,
+        channel,
+        MidiMessage::Controller {
+            controller: midly::num::u7::from_int_lossy(1),
+            value: midly::num::u7::from_int_lossy(64),
+        },
+    ));
+}
+
+let midi: Vec<u8> = session.finish()?;
+# Ok(())
+# }
+```
+
+`TrackId` is the stable source identity `(part_index, staff)`; output track
+position is only an implementation detail. Note events carry a `NoteId` that
+indexes `Score::notes`, so callers can use source part/staff/measure/pitch
+metadata instead of track position.
+
+For callers that need measure-sized units, the same session can be processed
+one measure at a time:
+
+```rust,no_run
+use rubato_generator::{MidiOptions, RenderSession, TempoRenderer};
+
+# fn main() -> rubato_generator::Result<()> {
+let renderer = TempoRenderer::from_files(
+    "assets/model_config.json",
+    "assets/model.safetensors",
+)?;
+let score = rubato_generator::Score::load_musicxml("score.musicxml")?;
+let mut session = RenderSession::from_score(&renderer, score, MidiOptions::default())?;
+
+for index in 0..session.measure_count() {
+    let mut measure = session.measure_mut(index)?;
+    // Global absolute ticks are never rebased. carry_in/carry_out expose
+    // cross-bar notes without emitting them twice.
+    for (track, event) in measure.events_mut() {
+        // ... caller processing ...
+        let _ = (track, event);
+    }
+}
+
+let midi: Vec<u8> = session.finish()?;
+# Ok(())
+# }
+```
+
+Measure views are a granularity/composability option, not an inference mode.
+The tempo model is bidirectional, so every view is backed by the same
+full-score performance; independent per-measure inference would produce
+different and non-composable results. Event ownership follows source score
+position: a cross-bar note/tie is one logical note owned by its source measure,
+and a view may expose lookahead/carry context while committing only its owned
+events. Once measure processing begins, `finish()` requires every measure to
+have been opened exactly once.
+
+Score structure and inferred performance are immutable after session
+construction. Structural score edits require a new session and re-inference;
+only the event/timing representation is caller-mutable.
+
+To compare the whole-score writer, whole-score session, and measure-view
+orchestration on the synthetic fixture (or a supplied MusicXML path), run:
+
+```bash
+cargo run --release --example bench_pipeline -- [input.musicxml]
+```
 
 ## Model assets
 

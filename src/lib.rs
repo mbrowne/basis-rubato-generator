@@ -17,6 +17,11 @@
 //! MIDI remains available via [`MidiTempoMode::BakedTiming`] for compatibility
 //! and testing.
 //!
+//! For in-process pipelines that need to process rendered events before the
+//! final MIDI is assembled, [`RenderSession`] provides a whole-score session
+//! with an optional measure-sized processing path. Both paths perform one
+//! full-score inference and one final serialization.
+//!
 //! # Example
 //!
 //! ```no_run
