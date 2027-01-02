@@ -159,6 +159,11 @@ Score structure and inferred performance are immutable after session
 construction. Structural score edits require a new session and re-inference;
 only the event/timing representation is caller-mutable.
 
+To compare the whole-score writer, whole-score session, and measure-view
+orchestration on the synthetic fixture (or a supplied MusicXML path), run:
+
+```bash
+cargo run --release --example bench_pipeline -- [input.musicxml]
 ```
 
 On a development machine, a run over the external `String Orchestra
