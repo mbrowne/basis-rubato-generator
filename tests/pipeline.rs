@@ -274,3 +274,31 @@ fn note_identity_points_at_source_note() {
     }
     assert!(found, "source note should have generated events");
 }
+
+#[test]
+fn note_info_matches_emitted_ticks_after_overlap_cleanup() {
+    let renderer = renderer();
+    for name in ["synthetic-directions.musicxml", "string-quartet.musicxml"] {
+        let score = Score::load_musicxml(fixture(name)).unwrap();
+        let session = RenderSession::from_score(&renderer, score, MidiOptions::default()).unwrap();
+        for track in session.tracks() {
+            for event in track.events() {
+                let Some(note_id) = event.source_note else {
+                    continue;
+                };
+                let info = session.note(note_id).unwrap();
+                match event.kind {
+                    rubato_generator::EventKind::Midi {
+                        message: MidiMessage::NoteOn { .. },
+                        ..
+                    } => assert_eq!(event.tick, info.on_tick, "{name} {note_id}"),
+                    rubato_generator::EventKind::Midi {
+                        message: MidiMessage::NoteOff { .. },
+                        ..
+                    } => assert_eq!(event.tick, info.off_tick, "{name} {note_id}"),
+                    _ => {}
+                }
+            }
+        }
+    }
+}

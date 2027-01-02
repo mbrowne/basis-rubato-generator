@@ -687,7 +687,7 @@ fn note_infos(
         })
         .collect();
 
-    score
+    let mut infos: Vec<NoteInfo> = score
         .notes
         .iter()
         .enumerate()
@@ -717,7 +717,38 @@ fn note_infos(
                 off_tick,
             }
         })
-        .collect()
+        .collect();
+
+    // Match the builder's per-track same-pitch overlap cleanup so note
+    // metadata describes the emitted note-off ticks.
+    for track in tracks {
+        let track_id = track.id();
+        let mut indices: Vec<usize> = infos
+            .iter()
+            .enumerate()
+            .filter(|(_, note)| note.track == track_id)
+            .map(|(index, _)| index)
+            .collect();
+        indices.sort_by_key(|&index| (infos[index].pitch, infos[index].on_tick));
+
+        let mut group_start = 0;
+        while group_start < indices.len() {
+            let pitch = infos[indices[group_start]].pitch;
+            let mut group_end = group_start + 1;
+            while group_end < indices.len() && infos[indices[group_end]].pitch == pitch {
+                group_end += 1;
+            }
+            for pair in indices[group_start..group_end].windows(2) {
+                let next_on = infos[pair[1]].on_tick;
+                if infos[pair[0]].off_tick > next_on {
+                    infos[pair[0]].off_tick = next_on.max(infos[pair[0]].on_tick);
+                }
+            }
+            group_start = group_end;
+        }
+    }
+
+    infos
 }
 
 fn note_measure(score: &Score, note: &Note) -> usize {
