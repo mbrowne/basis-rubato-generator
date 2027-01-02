@@ -229,6 +229,31 @@ fn measure_views_expose_global_ticks_and_cross_bar_carry() {
 }
 
 #[test]
+fn finish_rejects_invalid_event_references() {
+    let renderer = renderer();
+    let score = Score::load_musicxml(fixture("synthetic-directions.musicxml")).unwrap();
+
+    let mut bad_note =
+        RenderSession::from_score(&renderer, score.clone(), MidiOptions::default()).unwrap();
+    bad_note.tracks_mut()[0].events_mut()[0].source_note = Some(NoteId(9999));
+    let error = bad_note.finish().unwrap_err();
+    assert!(error.to_string().contains("missing source note"), "{error}");
+
+    let mut bad_channel =
+        RenderSession::from_score(&renderer, score, MidiOptions::default()).unwrap();
+    bad_channel.tracks_mut()[0].push_event(TrackEvent::midi(
+        0,
+        20,
+        MidiMessage::Controller {
+            controller: midly::num::u7::from_int_lossy(1),
+            value: midly::num::u7::from_int_lossy(1),
+        },
+    ));
+    let error = bad_channel.finish().unwrap_err();
+    assert!(error.to_string().contains("MIDI channel 20"), "{error}");
+}
+
+#[test]
 fn note_identity_points_at_source_note() {
     let renderer = renderer();
     let score = Score::load_musicxml(fixture("string-quartet.musicxml")).unwrap();

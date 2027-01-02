@@ -159,12 +159,13 @@ Score structure and inferred performance are immutable after session
 construction. Structural score edits require a new session and re-inference;
 only the event/timing representation is caller-mutable.
 
-To compare the whole-score writer, whole-score session, and measure-view
-orchestration on the synthetic fixture (or a supplied MusicXML path), run:
-
-```bash
-cargo run --release --example bench_pipeline -- [input.musicxml]
 ```
+
+On a development machine, a run over the external `String Orchestra
+15e.musicxml` (2,332 notes, 132 measures) showed that model inference dominates
+(about 127 ms); writer encoding was about 0.5 ms, while walking all 132
+measure views cost about 0.5 ms and produced identical bytes. Measure views
+add orchestration overhead; they do not make inference faster.
 
 ## Model assets
 

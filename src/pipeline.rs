@@ -227,6 +227,17 @@ impl RenderSession {
         self.options
     }
 
+    /// Tempo meta events owned by the session conductor track.
+    pub fn tempo_events(&self) -> Vec<(u64, u32)> {
+        conductor_tempo_events(self)
+    }
+
+    /// Time-signature meta events as
+    /// `(tick, numerator, denominator_exponent)`.
+    pub fn time_signature_events(&self) -> Vec<(u64, u8, u8)> {
+        conductor_time_signatures(self)
+    }
+
     /// Output tracks in canonical `(part, staff)` order.
     pub fn tracks(&self) -> &[RenderTrack] {
         &self.tracks
@@ -326,13 +337,29 @@ impl RenderSession {
                 }
             }
         }
-        encode_event_buffer(
-            EventBuffer {
-                conductor: self.conductor,
-                tracks: self.tracks,
-            },
-            self.options,
-        )
+        let buffer = EventBuffer {
+            conductor: self.conductor,
+            tracks: self.tracks,
+        };
+        for track in &buffer.tracks {
+            for event in track.events() {
+                if let Some(note) = event.source_note {
+                    if note.0 >= self.notes.len() {
+                        return Err(Error::InvalidInput(format!(
+                            "event references missing source note {note}"
+                        )));
+                    }
+                }
+                if let EventKind::Midi { channel, .. } = event.kind {
+                    if channel > 15 {
+                        return Err(Error::InvalidInput(format!(
+                            "event uses MIDI channel {channel}, expected 0..=15"
+                        )));
+                    }
+                }
+            }
+        }
+        encode_event_buffer(buffer, self.options)
     }
 
     /// Finalize and write one format-1 MIDI file.
@@ -377,6 +404,19 @@ impl<'a> MeasureView<'a> {
 
     pub fn next_measure(&self) -> Option<&MeasureInfo> {
         self.measures.get(self.info.index + 1)
+    }
+
+    /// Notes owned by the next measure, for lookahead-aware processors.
+    /// These notes are context only; their events remain owned by the next
+    /// measure.
+    pub fn next_measure_notes(&self) -> Vec<&NoteInfo> {
+        let Some(next) = self.next_measure() else {
+            return Vec::new();
+        };
+        self.notes
+            .iter()
+            .filter(|note| note.measure == next.index)
+            .collect()
     }
 
     pub fn previous_measure(&self) -> Option<&MeasureInfo> {
