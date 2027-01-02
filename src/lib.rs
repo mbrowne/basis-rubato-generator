@@ -17,6 +17,11 @@
 //! MIDI remains available via [`MidiTempoMode::BakedTiming`] for compatibility
 //! and testing.
 //!
+//! For in-process pipelines that need to process rendered events before the
+//! final MIDI is assembled, [`RenderSession`] provides a whole-score session
+//! with an optional measure-sized processing path. Both paths perform one
+//! full-score inference and one final serialization.
+//!
 //! # Example
 //!
 //! ```no_run
@@ -38,6 +43,7 @@ pub mod error;
 pub mod features;
 pub mod midi;
 pub mod model;
+pub mod pipeline;
 pub mod renderer;
 pub mod score;
 pub mod tempo;
@@ -46,8 +52,15 @@ pub mod tempo_map;
 pub use config::{ModelArgs, ModelConfig, TEMPO_OUTPUT};
 pub use error::{Error, Result};
 pub use features::compute_basis;
-pub use midi::{write_midi, write_midi_bytes, MidiOptions, MidiTempoMode};
+pub use midi::{
+    write_midi, write_midi_bytes, EventKind, EventOrigin, MetaEvent, MidiOptions, MidiTempoMode,
+    NoteId, RenderTrack, TrackEvent, TrackId,
+};
 pub use model::TempoModel;
+pub use pipeline::{
+    conductor_tempo_events, conductor_time_signatures, ControllerValue, MeasureInfo,
+    MeasureTrackView, MeasureView, NoteInfo, RenderSession,
+};
 pub use renderer::TempoRenderer;
 pub use score::{Note, PartInfo, Score, TimeSignature};
 pub use tempo::{
