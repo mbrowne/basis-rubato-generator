@@ -38,6 +38,7 @@ pub mod error;
 pub mod features;
 pub mod midi;
 pub mod model;
+pub mod pipeline;
 pub mod renderer;
 pub mod score;
 pub mod tempo;
@@ -46,8 +47,15 @@ pub mod tempo_map;
 pub use config::{ModelArgs, ModelConfig, TEMPO_OUTPUT};
 pub use error::{Error, Result};
 pub use features::compute_basis;
-pub use midi::{write_midi, write_midi_bytes, MidiOptions, MidiTempoMode};
+pub use midi::{
+    write_midi, write_midi_bytes, EventKind, EventOrigin, MetaEvent, MidiOptions, MidiTempoMode,
+    NoteId, RenderTrack, TrackEvent, TrackId,
+};
 pub use model::TempoModel;
+pub use pipeline::{
+    conductor_tempo_events, conductor_time_signatures, ControllerValue, MeasureInfo,
+    MeasureTrackView, MeasureView, NoteInfo, RenderSession,
+};
 pub use renderer::TempoRenderer;
 pub use score::{Note, PartInfo, Score, TimeSignature};
 pub use tempo::{
